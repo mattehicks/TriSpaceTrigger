@@ -28,9 +28,83 @@ volatile uint32_t s_dma_ovf = 0;
 Stats s_stats;           // guarded by s_mux
 uint32_t s_stats_t0 = 0; // guarded by s_mux
 
+QueueHandle_t s_hitq = nullptr;
+HitConfig s_hitcfg;      // guarded by s_mux
+volatile bool s_hits_on = false;
+volatile uint32_t s_hit_drop = 0;
+
 void clearStats(Stats &s) {
   memset(&s, 0, sizeof(s));
   for (int i = 0; i < N; i++) s.min[i] = 0xFFFF;
+}
+
+// ---- hit detector (runs in acqTask only) ----
+
+constexpr int kBaseShift = 10;   // EMA alpha 1/1024: ~100 ms at 10 kHz
+constexpr int kBaseFrac = 4;     // baseline fixed point: counts << 4
+constexpr int kNumSrc = N + 1;   // ADC channels + digital probe
+
+enum class Phase : uint8_t { Idle, Scan, Mask };
+
+struct SrcState {
+  Phase phase = Phase::Idle;
+  uint16_t count = 0;
+  Hit hit;
+};
+
+int32_t s_base[N];       // fixed point, -1 = not initialised
+SrcState s_src[kNumSrc];
+
+void hitReset() {
+  for (int c = 0; c < N; c++) s_base[c] = -1;
+  for (auto &s : s_src) s = SrcState{};
+}
+
+void hitFrame(const HitConfig &cfg, const uint16_t *v, uint8_t d, uint8_t d_prev, uint32_t n) {
+  uint16_t ex[N];
+  for (int c = 0; c < N; c++) {
+    if (s_base[c] < 0) s_base[c] = (int32_t)v[c] << kBaseFrac;
+    const int32_t b = s_base[c] >> kBaseFrac;
+    ex[c] = v[c] > b ? (uint16_t)(v[c] - b) : 0;
+  }
+
+  for (int s = 0; s < kNumSrc; s++) {
+    SrcState &st = s_src[s];
+    const bool dig = (s == N);
+    switch (st.phase) {
+      case Phase::Idle: {
+        bool trig;
+        if (dig) trig = cfg.dig_en && d && !d_prev;
+        else trig = cfg.thr[s] && ex[s] > cfg.thr[s];
+        if (trig) {
+          st.phase = Phase::Scan;
+          st.count = cfg.scan_frames ? cfg.scan_frames : 1;
+          st.hit.n = n;
+          st.hit.src = dig ? kDigitalSrc : (uint8_t)s;
+          st.hit.peak = dig ? 1 : ex[s];
+          st.hit.base = dig ? 0 : (uint16_t)(s_base[s] >> kBaseFrac);
+          memcpy(st.hit.win, ex, sizeof(ex));
+        } else if (!dig) {
+          s_base[s] += (((int32_t)v[s] << kBaseFrac) - s_base[s]) >> kBaseShift;
+        }
+        break;
+      }
+      case Phase::Scan:
+        for (int c = 0; c < N; c++)
+          if (ex[c] > st.hit.win[c]) st.hit.win[c] = ex[c];
+        if (!dig && ex[s] > st.hit.peak) st.hit.peak = ex[s];
+        if (--st.count == 0) {
+          if (s_hits_on && xQueueSend(s_hitq, &st.hit, 0) != pdTRUE) s_hit_drop = s_hit_drop + 1;
+          st.phase = Phase::Mask;
+          st.count = cfg.mask_frames;
+          if (st.count == 0) st.phase = Phase::Idle;
+        }
+        break;
+      case Phase::Mask:
+        if (--st.count == 0) st.phase = Phase::Idle;
+        break;
+    }
+  }
 }
 
 bool IRAM_ATTR onConvDone(adc_continuous_handle_t, const adc_continuous_evt_data_t *, void *) {
@@ -71,6 +145,10 @@ void acqTask(void *) {
       Stats blk;
       clearStats(blk);
       const uint16_t decim = s_decim;
+      HitConfig hcfg;
+      portENTER_CRITICAL(&s_mux);
+      hcfg = s_hitcfg;
+      portEXIT_CRITICAL(&s_mux);
 
       for (uint32_t i = 0; i + SOC_ADC_DIGI_RESULT_BYTES <= len; i += SOC_ADC_DIGI_RESULT_BYTES) {
         const adc_digi_output_data_t *p = reinterpret_cast<const adc_digi_output_data_t *>(&buf[i]);
@@ -90,6 +168,7 @@ void acqTask(void *) {
         seen = 0;
         const uint8_t d = (uint8_t)gpio_get_level((gpio_num_t)board::kDigitalProbePin);
         if (d && !d_prev) blk.d_edges++;
+        hitFrame(hcfg, cur, d, d_prev, frame_n);
         d_prev = d;
 
         blk.frames++;
@@ -155,6 +234,9 @@ bool begin() {
 
   s_queue = xQueueCreate(kQueueLen, sizeof(Frame));
   if (!s_queue) return false;
+  s_hitq = xQueueCreate(32, sizeof(Hit));
+  if (!s_hitq) return false;
+  hitReset();
 
   adc_continuous_handle_cfg_t hcfg = {};
   hcfg.max_store_buf_size = kBlockBytes * 8;
@@ -208,6 +290,27 @@ void setDecimation(uint16_t n) {
 
 bool popFrame(Frame &f, TickType_t wait) {
   return s_queue && xQueueReceive(s_queue, &f, wait) == pdTRUE;
+}
+
+void setHitConfig(const HitConfig &c) {
+  portENTER_CRITICAL(&s_mux);
+  s_hitcfg = c;
+  portEXIT_CRITICAL(&s_mux);
+}
+
+void setHitsEnabled(bool on) {
+  s_hits_on = on;
+  if (!on && s_hitq) xQueueReset(s_hitq);
+}
+
+bool popHit(Hit &h) {
+  return s_hitq && xQueueReceive(s_hitq, &h, 0) == pdTRUE;
+}
+
+uint32_t takeHitDrops() {
+  const uint32_t n = s_hit_drop;
+  s_hit_drop = 0;
+  return n;
 }
 
 }  // namespace acq

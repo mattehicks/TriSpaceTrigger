@@ -1,5 +1,5 @@
-// TriSpace Trigger firmware - M1: raw acquisition and serial streaming.
-// No hit detection, zone resolution or MIDI yet (M3-M5).
+// TriSpace Trigger firmware - M1: raw acquisition, serial streaming and per-input
+// threshold hit reports. No zone resolution, velocity curve or MIDI yet (M4-M5).
 
 #include <Arduino.h>
 
@@ -46,6 +46,23 @@ void drainStream() {
   }
 }
 
+// T <src> peak=<counts> base=<counts> t=<s> | g0=.. g1=.. ... (window max on every channel)
+void drainHits() {
+  acq::Hit h;
+  int budget = 8;
+  while (budget-- && acq::popHit(h)) {
+    const float t = (float)h.n / (float)board::kSampleHzPerCh;
+    if (h.src == acq::kDigitalSrc)
+      Serial.printf("T g%d edge t=%.4f |", board::kDigitalProbePin, t);
+    else
+      Serial.printf("T g%u peak=%u base=%u t=%.4f |", board::kAdcChannels[h.src], h.peak, h.base, t);
+    for (int c = 0; c < acq::N; c++) Serial.printf(" g%u=%u", board::kAdcChannels[c], h.win[c]);
+    Serial.println();
+  }
+  const uint32_t lost = acq::takeHitDrops();
+  if (lost) Serial.printf("# WARN %lu hits dropped (queue full)\n", (unsigned long)lost);
+}
+
 }  // namespace
 
 void setup() {
@@ -62,6 +79,7 @@ void setup() {
   if (!s_acq_ok) Serial.println("# ERR ADC continuous init failed");
   cfg::apply();
   cfg::printHelp();
+  cfg::printSettings();
 }
 
 void loop() {
@@ -75,6 +93,8 @@ void loop() {
       printStats();
     } else if (st.mode == cfg::Mode::Stream) {
       drainStream();
+    } else if (st.mode == cfg::Mode::Hits) {
+      drainHits();
     }
   }
 

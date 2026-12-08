@@ -30,9 +30,35 @@ struct Stats {
   uint32_t q_drop;     // decimated frames dropped because the output queue was full
 };
 
+// Threshold hit detector, run on every scan frame (full sample rate).
+// Per ADC channel: slow baseline (EMA, ~100 ms, frozen during scan/mask). When the sample
+// exceeds baseline + thr, a scan window of scan_frames starts and the peak is tracked; at the
+// end of the window one Hit is queued, then the channel is masked for mask_frames.
+// The digital probe pin produces a Hit on a rising edge (peak = 1) when dig_en is set.
+constexpr uint8_t kDigitalSrc = 0xFE;   // Hit::src value for the digital probe pin
+
+struct HitConfig {
+  uint16_t thr[N];       // counts above baseline; 0 disables the channel
+  bool dig_en;
+  uint16_t scan_frames;
+  uint16_t mask_frames;
+};
+
+struct Hit {
+  uint32_t n;            // scan frame index of the threshold crossing
+  uint8_t src;           // channel index 0..N-1, or kDigitalSrc
+  uint16_t peak;         // max counts above baseline during the scan window
+  uint16_t base;         // baseline at the crossing
+  uint16_t win[N];       // max counts above baseline on every channel during the window
+};
+
 bool begin();
 void takeStats(Stats &out);              // snapshot and reset
 void setDecimation(uint16_t n);          // 0 disables the frame stream
 bool popFrame(Frame &f, TickType_t wait);
+void setHitConfig(const HitConfig &c);
+void setHitsEnabled(bool on);            // off: detector runs, nothing is queued
+bool popHit(Hit &h);
+uint32_t takeHitDrops();                 // hits lost because the hit queue was full
 
 }  // namespace acq

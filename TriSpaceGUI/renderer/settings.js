@@ -138,7 +138,12 @@ export function buildSidebar(root, s, hooks) {
   ui.connectBtn = h('button', { class: 'btn primary', onclick: () => hooks.onConnect() }, 'Connect');
   ui.portInfo = h('div', { class: 'note mono' }, 'No port');
   const fwMode = select('Firmware mode', {
-    options: [{ id: 'stream', label: 'Stream (hit preview)' }, { id: 'stats', label: 'Stats' }, { id: 'off', label: 'Off' }],
+    options: [
+      { id: 'stream', label: 'Stream (hit preview)' },
+      { id: 'hits', label: 'Hits (firmware threshold)' },
+      { id: 'stats', label: 'Stats' },
+      { id: 'off', label: 'Off' },
+    ],
     get: () => s.device.fwMode,
     set: (v) => { s.device.fwMode = v; changed(); hooks.onDeviceSetting?.('mode', v); },
   });

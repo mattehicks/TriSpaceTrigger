@@ -208,6 +208,23 @@ function handleLine(line) {
     return;
   }
 
+  if (line.startsWith('T ')) { // firmware threshold hit: "T g1 peak=812 base=34 t=12.3456 | g0=.. ..."
+    log(line);
+    const src = line.split(/\s+/)[1];
+    const pm = /peak=(\d+)/.exec(line);
+    const zs = settings.zones.find((z) => z.source === src);
+    if (zs) {
+      const vel = pm ? detector.velocity(zs, Number(pm[1])) : 127;
+      const peaks = {};
+      for (const m of line.matchAll(/(g\d+)=(\d+)/g)) {
+        const z = settings.zones.find((zz) => zz.source === m[1]);
+        if (z) peaks[z.id] = Number(m[2]);
+      }
+      triggerHit(zs.id, vel, Object.keys(peaks).length ? pad.estimatePoint(peaks) : null, 'device');
+    }
+    return;
+  }
+
   if (line.startsWith('H ')) { // reserved: firmware hit event "H <zone> <velocity>"
     const [, zone, vel] = line.split(/\s+/);
     if (pad.zones[zone]) triggerHit(zone, Number(vel), null, 'device');

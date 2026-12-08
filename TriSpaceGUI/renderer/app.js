@@ -1,0 +1,262 @@
+// TriSpace GUI - renderer entry.
+
+import { Pad, ZONES } from './pad.js';
+import { SerialLink } from './serial.js';
+import { Detector } from './detector.js';
+import { loadSettings, saveSettings, buildSidebar, CHANNELS } from './settings.js';
+
+const $ = (id) => document.getElementById(id);
+
+const settings = loadSettings();
+const pad = new Pad($('pad'));
+const link = new SerialLink();
+const detector = new Detector(() => settings);
+
+const state = {
+  columns: ['n', 'g0', 'g1', 'g2', 'g3', 'g4', 'g12'],
+  levels: Object.fromEntries(CHANNELS.map((c) => [c.id, 0])),
+  hits: 0,
+  demo: false,
+  demoTimer: 0,
+  lastFrameN: -1,
+};
+
+/* ---------- sidebar ---------- */
+
+const ui = buildSidebar($('sidebar'), settings, {
+  onConnect: toggleConnect,
+  onSelectZone: selectZone,
+  onChange: () => {},
+  onDeviceSetting: (key, value) => {
+    if (!link.connected) return;
+    if (key === 'mode') link.send(`mode ${value}`);
+    if (key === 'decim') link.send(`decim ${value}`);
+  },
+});
+
+function selectZone(id) {
+  settings.ui.selectedZone = id;
+  saveSettings(settings);
+  pad.select(id);
+  ui.refreshZone();
+}
+selectZone(settings.ui.selectedZone);
+
+/* ---------- log ---------- */
+
+function log(msg) {
+  const line = document.createElement('div');
+  const t = new Date();
+  line.textContent = `${t.toTimeString().slice(0, 8)} ${msg}`;
+  ui.log.append(line);
+  while (ui.log.childElementCount > 300) ui.log.firstElementChild.remove();
+  ui.log.scrollTop = ui.log.scrollHeight;
+}
+
+/* ---------- toolbar / layout ---------- */
+
+function applyLayout() {
+  document.body.classList.toggle('toolbar-hidden', settings.ui.toolbarHidden);
+  document.body.classList.toggle('sidebar-hidden', settings.ui.sidebarHidden);
+  $('tb-sidebar').setAttribute('aria-pressed', String(!settings.ui.sidebarHidden));
+}
+function toggleToolbar() { settings.ui.toolbarHidden = !settings.ui.toolbarHidden; saveSettings(settings); applyLayout(); }
+function toggleSidebar() { settings.ui.sidebarHidden = !settings.ui.sidebarHidden; saveSettings(settings); applyLayout(); }
+applyLayout();
+
+$('tb-hide').addEventListener('click', toggleToolbar);
+$('toolbar-reveal').addEventListener('click', toggleToolbar);
+$('tb-sidebar').addEventListener('click', toggleSidebar);
+$('tb-connect').addEventListener('click', toggleConnect);
+$('tb-demo').addEventListener('click', () => setDemo(!state.demo));
+$('tb-clear').addEventListener('click', () => {
+  pad.clear();
+  state.hits = 0;
+  $('sb-hits').textContent = 'hits 0';
+  $('sb-last').textContent = 'last --';
+});
+
+window.addEventListener('keydown', (ev) => {
+  if (ev.target instanceof HTMLInputElement || ev.target instanceof HTMLSelectElement) return;
+  if (ev.ctrlKey && ev.key.toLowerCase() === 't') { ev.preventDefault(); toggleToolbar(); return; }
+  if (ev.ctrlKey && ev.key.toLowerCase() === 'b') { ev.preventDefault(); toggleSidebar(); return; }
+  const z = ZONES.find((q) => q.key === ev.key);
+  if (z && !ev.repeat) triggerHit(z.id, 60 + Math.random() * 67, null, 'key');
+});
+
+/* ---------- hits ---------- */
+
+function triggerHit(zoneId, velocity, point, source) {
+  pad.hit(zoneId, velocity, point);
+  state.hits++;
+  const zs = settings.zones.find((z) => z.id === zoneId);
+  $('sb-hits').textContent = `hits ${state.hits}`;
+  $('sb-last').textContent = `last ${zoneId.toUpperCase()} v${Math.round(velocity)} n${zs ? zs.note : '-'}`;
+  if (source === 'device') log(`hit ${zoneId} v${Math.round(velocity)}`);
+}
+
+pad.addEventListener('zoneclick', (ev) => {
+  const { zone, point, center } = ev.detail;
+  selectZone(zone);
+  const d = Math.hypot(point.x - center.x, point.y - center.y);
+  const v = Math.max(20, Math.min(127, 127 - d * 0.9));
+  triggerHit(zone, v, point, 'click');
+});
+
+pad.addEventListener('surfaceclick', (ev) => {
+  const { point } = ev.detail;
+  const { zone, dist } = pad.nearestZone(point);
+  const v = Math.max(10, Math.min(110, 120 - dist * 0.35));
+  triggerHit(zone, v, point, 'click');
+});
+
+function setDemo(on) {
+  state.demo = on;
+  $('tb-demo').setAttribute('aria-pressed', String(on));
+  clearTimeout(state.demoTimer);
+  if (on) {
+    const step = () => {
+      const z = ZONES[Math.floor(Math.random() * ZONES.length)].id;
+      const c = pad.zones[z].center;
+      const p = { x: c.x + (Math.random() - 0.5) * 120, y: c.y + (Math.random() - 0.5) * 120 };
+      triggerHit(z, 25 + Math.random() * 102, p, 'demo');
+      state.demoTimer = setTimeout(step, 180 + Math.random() * 520);
+    };
+    step();
+  }
+  updateConnUI();
+}
+
+/* ---------- serial ---------- */
+
+async function toggleConnect() {
+  if (link.connected) {
+    await link.disconnect();
+    return;
+  }
+  try {
+    await link.connect(settings.device.baud);
+  } catch (err) {
+    log(`connect failed: ${err.message || err}`);
+  }
+}
+
+link.addEventListener('open', async (ev) => {
+  const info = ev.detail || {};
+  const vid = info.usbVendorId !== undefined ? info.usbVendorId.toString(16).padStart(4, '0') : '----';
+  const pid = info.usbProductId !== undefined ? info.usbProductId.toString(16).padStart(4, '0') : '----';
+  ui.portInfo.textContent = `USB ${vid}:${pid} @ ${settings.device.baud}`;
+  log(`connected ${vid}:${pid}`);
+  detector.reset();
+  state.lastFrameN = -1;
+  updateConnUI();
+  await link.send(`decim ${settings.device.decim}`);
+  await link.send(`mode ${settings.device.fwMode}`);
+});
+
+link.addEventListener('close', () => {
+  log('disconnected');
+  ui.portInfo.textContent = 'No port';
+  updateConnUI();
+});
+
+link.addEventListener('error', (ev) => log(`serial error: ${ev.detail?.message || ev.detail}`));
+
+link.addEventListener('line', (ev) => handleLine(ev.detail));
+
+const RE_STATS = /^S\s+([\d.]+)Hz\s+bad=(\d+)\s+ovf=(\d+)\s+qd=(\d+)/;
+const RE_STATS_CH = /g(\d+)\s+(\d+)\/\s*(\d+)\/\s*(\d+)/g;
+const RE_STATS_DIG = /g(\d+)\s+lvl=(\d)\s+rise=(\d+)/;
+
+function handleLine(line) {
+  const c0 = line.charCodeAt(0);
+
+  if (c0 >= 48 && c0 <= 57) { // digit: CSV frame
+    const parts = line.split(',');
+    if (parts.length !== state.columns.length) return;
+    const values = {};
+    for (let i = 1; i < parts.length; i++) values[state.columns[i]] = Number(parts[i]);
+    const n = Number(parts[0]);
+    for (const [k, v] of Object.entries(values)) {
+      const lv = k === 'g12' ? v * 4095 : v;
+      if (lv > state.levels[k]) state.levels[k] = lv;
+    }
+    const t = (n / settings.device.sampleHz) * 1000;
+    if (n < state.lastFrameN) detector.reset(); // device restarted
+    state.lastFrameN = n;
+    for (const hit of detector.feed(t, values)) {
+      triggerHit(hit.zone, hit.velocity, pad.estimatePoint(hit.peaks), 'device');
+    }
+    return;
+  }
+
+  if (line.startsWith('S ')) {
+    const m = RE_STATS.exec(line);
+    if (m) {
+      $('sb-rate').textContent = `rate ${Number(m[1]).toFixed(0)} Hz/ch`;
+      $('sb-err').textContent = `bad ${m[2]} ovf ${m[3]} qd ${m[4]}`;
+    }
+    RE_STATS_CH.lastIndex = 0;
+    let cm;
+    while ((cm = RE_STATS_CH.exec(line))) {
+      const id = `g${cm[1]}`;
+      const max = Number(cm[4]);
+      if (id in state.levels && max > state.levels[id]) state.levels[id] = max;
+    }
+    const dm = RE_STATS_DIG.exec(line);
+    if (dm) state.levels[`g${dm[1]}`] = Number(dm[3]) > 0 || dm[2] === '1' ? 4095 : 0;
+    return;
+  }
+
+  if (line.startsWith('H ')) { // reserved: firmware hit event "H <zone> <velocity>"
+    const [, zone, vel] = line.split(/\s+/);
+    if (pad.zones[zone]) triggerHit(zone, Number(vel), null, 'device');
+    return;
+  }
+
+  if (line.startsWith('# n,')) {
+    state.columns = line.slice(2).split(',');
+    log(`stream columns: ${state.columns.join(',')}`);
+    return;
+  }
+
+  if (line.startsWith('#')) log(line.slice(1).trim());
+}
+
+/* ---------- status / meters ---------- */
+
+function updateConnUI() {
+  const on = link.connected;
+  $('sb-dot').className = `dot ${on ? 'on' : state.demo ? 'demo' : ''}`;
+  $('sb-conn').textContent = on ? 'Connected' : state.demo ? 'Demo' : 'Disconnected';
+  $('tb-connect').textContent = on ? 'Disconnect' : 'Connect';
+  ui.connectBtn.textContent = on ? 'Disconnect' : 'Connect';
+  $('sb-source').textContent = `source: ${on ? 'device' : state.demo ? 'demo' : 'none'}`;
+  $('stage-hint').textContent = on ? '' : 'Click a zone or press 1 / 2 / 3 to test. Ctrl+T toolbar, Ctrl+B settings.';
+}
+updateConnUI();
+
+function renderMeters() {
+  const thrBy = {};
+  for (const z of settings.zones) thrBy[z.source] = Math.max(thrBy[z.source] || 0, z.threshold * 4);
+  for (const c of CHANNELS) {
+    const m = ui.meters[c.id];
+    const v = state.levels[c.id];
+    const pct = Math.min(100, (v / 4095) * 100);
+    m.fill.style.width = `${pct.toFixed(1)}%`;
+    m.fill.classList.toggle('hot', thrBy[c.id] !== undefined && v > thrBy[c.id]);
+    m.num.textContent = link.connected ? String(Math.round(v)) : '--';
+    if (thrBy[c.id] !== undefined && c.id !== 'g12') {
+      m.thr.style.display = '';
+      m.thr.style.left = `${Math.min(100, (thrBy[c.id] / 4095) * 100).toFixed(1)}%`;
+    } else {
+      m.thr.style.display = 'none';
+    }
+    state.levels[c.id] = v * 0.85; // peak-hold decay per frame
+  }
+  requestAnimationFrame(renderMeters);
+}
+requestAnimationFrame(renderMeters);
+
+log('ready');
+if (!link.available) log('Web Serial not available: demo and click input only');

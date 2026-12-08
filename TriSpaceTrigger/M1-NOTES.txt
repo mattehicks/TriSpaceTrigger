@@ -1,0 +1,34 @@
+TRISPACE TRIGGER - M1 (raw acquisition)
+Branch: rewrite
+
+WHAT IT DOES
+  ADC1 continuous (DMA) scan of GPIO0..GPIO4 at 10 kHz per channel, plus a digital
+  read of GPIO12 each scan frame. Output over USB serial. No hit detection, zones or MIDI.
+
+BUILD / FLASH (VS Code or Cursor + PlatformIO)
+  1. File > Open Folder: ...\01-Firmware\TriSpaceTrigger\TriSpaceTrigger
+     (the folder that contains platformio.ini)
+  2. Env: luatos_c3_usb (native USB board version, default) or luatos_c3_ch343.
+     Device Manager: "USB JTAG/serial debug unit" -> luatos_c3_usb; CH343 COM port -> luatos_c3_ch343.
+  3. PlatformIO: Upload, then Monitor (921600 baud).
+     First build downloads the toolchain (several hundred MB).
+  4. If upload fails to connect: hold BOOT, tap RST, release BOOT, upload again.
+     After a BOOT-mode upload, tap RST to run.
+
+SERIAL COMMANDS
+  mode stats      default. Every 250 ms:
+                  S <rate>Hz bad= ovf= qd= | g0 min/avg/max | ... | g12 lvl= rise=
+  mode stream     CSV: n,g0,g1,g2,g3,g4,g12 (per-channel max over each block)
+  decim N         stream block size in scan frames (default 10 -> 1000 lines/s)
+  period MS       stats period
+  mode off        stop output
+  info, help
+
+M1 CHECKS
+  - Stats rate reads about 10000 Hz, bad=0, ovf=0.
+  - Tap each zone; note which gN max jumps (or g12 rise for the GPIO12 wire).
+  - LED D5 blinks 1 Hz when acquisition runs; fast blink = ADC init failed.
+
+KNOWN
+  - The GPIO12 sensor wire cannot be read as analog. Move it to GPIO2, GPIO3 or GPIO4.
+  - Signal headroom: C3 ADC reads to about 2.5 V at 12 dB attenuation. Hard hits may clip.

@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:">
+  <title>TriSpace</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header id="toolbar">
+    <div class="tb-group">
+      <span class="brand"><span class="brand-mark"></span>TriSpace</span>
+    </div>
+    <div class="tb-group">
+      <button id="tb-connect" class="tb-btn">Connect</button>
+      <button id="tb-demo" class="tb-btn" aria-pressed="false">Demo</button>
+      <button id="tb-clear" class="tb-btn">Clear</button>
+    </div>
+    <div class="tb-group">
+      <button class="tb-btn" disabled title="Not implemented">Record</button>
+      <button class="tb-btn" disabled title="Not implemented">Export</button>
+      <button class="tb-btn" disabled title="Not implemented">MIDI</button>
+      <button class="tb-btn" disabled title="Not implemented">Calibrate</button>
+    </div>
+    <div class="tb-spacer"></div>
+    <div class="tb-group">
+      <button id="tb-sidebar" class="tb-btn" title="Toggle settings pane (Ctrl+B)">Settings</button>
+      <button id="tb-hide" class="tb-btn tb-icon" title="Hide toolbar (Ctrl+T)">&#x25B4;</button>
+    </div>
+  </header>
+  <button id="toolbar-reveal" title="Show toolbar (Ctrl+T)">&#x25BE;</button>
+
+  <div id="body">
+    <aside id="sidebar"></aside>
+    <main id="stage">
+      <svg id="pad" preserveAspectRatio="xMidYMid meet" aria-label="TriSpace pad"></svg>
+      <div id="stage-hint"></div>
+    </main>
+  </div>
+
+  <footer id="statusbar">
+    <span class="sb-item"><span id="sb-dot" class="dot"></span><span id="sb-conn">Disconnected</span></span>
+    <span class="sb-item" id="sb-rate">rate --</span>
+    <span class="sb-item" id="sb-err">bad -- ovf --</span>
+    <span class="sb-item" id="sb-hits">hits 0</span>
+    <span class="sb-item" id="sb-last">last --</span>
+    <span class="sb-spacer"></span>
+    <span class="sb-item muted" id="sb-source">source: none</span>
+  </footer>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,17 @@
+{
+  "name": "trispace-gui",
+  "version": "0.1.0",
+  "description": "TriSpace trigger pad monitor and settings GUI",
+  "private": true,
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "shortcut": "powershell -NoProfile -ExecutionPolicy Bypass -File create-shortcut.ps1",
+    "package": "electron-packager . TriSpace --platform=win32 --arch=x64 --icon=icon.ico --out=dist --overwrite --asar --ignore=^/dist --ignore=^/create-shortcut.ps1 --ignore=^/.npmrc"
+  },
+  "devDependencies": {
+    "@electron/packager": "^20.3.1",
+    "electron": "45.6.1"
+  },
+  "productName": "TriSpace"
+}

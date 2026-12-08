@@ -56,6 +56,8 @@ bool begin();
 void takeStats(Stats &out);              // snapshot and reset
 void setDecimation(uint16_t n);          // 0 disables the frame stream
 bool popFrame(Frame &f, TickType_t wait);
+// ADC attenuation in dB: 0 (~0-0.75 V), 2 (2.5 dB, ~0-1.05 V), 6 (~0-1.3 V), 12 (~0-2.5 V).
+void setAtten(uint8_t db);
 void setHitConfig(const HitConfig &c);
 void setHitsEnabled(bool on);            // off: detector runs, nothing is queued
 bool popHit(Hit &h);

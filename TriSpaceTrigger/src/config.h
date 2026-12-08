@@ -14,6 +14,7 @@ struct Settings {
   Mode mode = Mode::Hits;
   uint16_t decim = 10;      // stream: one line per N scan frames (per-channel max over the block)
   uint16_t stats_ms = 250;  // stats: report period
+  uint8_t atten_db = 0;     // ADC attenuation 0|2|6|12; 0 dB = ~0-0.75 V full scale
   // hits: per-channel threshold in counts above baseline (0 = off), digital probe enable,
   // scan window and mask time in ms.
   // GPIO0 starts off: on the prototype it is an open line with ~1100 counts of 60 Hz hum

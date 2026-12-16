@@ -1,12 +1,15 @@
 // GUI-side hit detector for the M1 raw stream (preview only).
-// The firmware takes this over in M3/M4; parameters mirror the planned per-zone settings.
+// The firmware takes this over in M3/M4.
 //
-// Per zone:
+// The pad is one instrument with three sensors. A strike excites all three, so one strike
+// gives one hit carrying three readings; the strike position is worked out from them
+// (locate.js). Readings on the other sensors are part of the measurement, not crosstalk.
+//
+// Per sensor (zone) settings:
 //   baseline   slow average of the source channel while idle
 //   threshold  counts above baseline that start a scan window (0..1023 scale -> ADC counts x4)
-//   scanTime   ms after the first crossing during which peaks are collected
-//   maskTime   ms after a hit during which this zone cannot retrigger
-//   crosstalk  winner peak must exceed every other active zone's peak by this ratio
+//   scanTime   ms after the first crossing during which every sensor's peak is collected
+//   maskTime   ms after a hit during which the pad cannot retrigger (strongest sensor's value)
 //   sensitivity  1..100; higher = less force for velocity 127 (span 4095*(110-s)/100 counts)
 //   curve      linear | log | exp | max
 
@@ -14,7 +17,7 @@ export class Detector {
   constructor(getSettings) {
     this.getSettings = getSettings;
     this.zones = {};
-    this.window = null;   // { t0, end, peaks: {zone: counts} }
+    this.window = null;   // { t0, end, peaks: {zone: counts above baseline} }
   }
 
   _z(id) {
@@ -28,9 +31,12 @@ export class Detector {
   }
 
   // t: ms, values: { g0: counts, ..., g12: 0|1 }
+  // Returns [{ peaks: { top, left, right }, t }], one entry per strike.
   feed(t, values) {
     const s = this.getSettings();
     const hits = [];
+    const excess = {};
+    let trigger = false;
 
     for (const zs of s.zones) {
       const raw = values[zs.source];
@@ -40,50 +46,40 @@ export class Detector {
       const v = digital ? raw * s.digitalLevel : raw;
       if (st.baseline === null) st.baseline = digital ? 0 : v;
 
-      const excess = v - st.baseline;
-      const thr = zs.threshold * 4;
-      const active = excess > thr && t >= st.maskUntil;
-
-      if (!active && !this.window && !digital) {
-        st.baseline += (v - st.baseline) * 0.01;
-      }
-
-      if (active) {
-        if (!this.window) {
-          const scan = Math.max(...s.zones.map((z) => z.scanTime));
-          this.window = { t0: t, end: t + scan, peaks: {} };
-        }
-        const prev = this.window.peaks[zs.id] || 0;
-        if (excess > prev) this.window.peaks[zs.id] = excess;
-      }
+      const ex = v - st.baseline;
+      excess[zs.id] = Math.max(0, ex);
+      if (ex > zs.threshold * 4 && t >= st.maskUntil) trigger = true;
+      else if (!this.window && !digital) st.baseline += (v - st.baseline) * 0.01;
     }
 
-    if (this.window && t >= this.window.end) {
+    if (trigger && !this.window) {
+      const scan = Math.max(...s.zones.map((z) => z.scanTime));
+      this.window = { t0: t, end: t + scan, peaks: {} };
+    }
+
+    if (this.window) {
       const w = this.window;
-      this.window = null;
-      const ranked = Object.entries(w.peaks).sort((a, b) => b[1] - a[1]);
-      if (ranked.length) {
-        const [winId, winPeak] = ranked[0];
-        const zs = s.zones.find((z) => z.id === winId);
-        const second = ranked[1] ? ranked[1][1] : 0;
-        if (!second || winPeak >= second * zs.crosstalk) {
-          hits.push({ zone: winId, velocity: this.velocity(zs, winPeak), peaks: w.peaks, t: w.t0 });
-          this._z(winId).maskUntil = w.t0 + zs.maskTime;
-        }
-        // every sensor saw the strike: mask the others briefly to stop secondary windows
-        for (const z of s.zones) {
-          const st = this._z(z.id);
-          st.maskUntil = Math.max(st.maskUntil, w.t0 + Math.min(z.maskTime, 30));
+      // every sensor is recorded during the window, including those below their threshold
+      for (const [id, ex] of Object.entries(excess)) {
+        if (ex > (w.peaks[id] || 0)) w.peaks[id] = ex;
+      }
+      if (t >= w.end) {
+        this.window = null;
+        const ranked = Object.entries(w.peaks).sort((a, b) => b[1] - a[1]);
+        if (ranked.length) {
+          const mask = s.zones.find((z) => z.id === ranked[0][0]).maskTime;
+          for (const z of s.zones) this._z(z.id).maskUntil = w.t0 + mask;
+          hits.push({ peaks: w.peaks, t: w.t0 });
         }
       }
     }
     return hits;
   }
 
-  velocity(zs, peakCounts) {
+  velocity(zs, counts) {
     const thr = zs.threshold * 4;
     const span = (4095 * (110 - zs.sensitivity)) / 100;
-    let x = Math.max(0, Math.min(1, (peakCounts - thr) / span));
+    let x = Math.max(0, Math.min(1, (counts - thr) / span));
     switch (zs.curve) {
       case 'log': x = Math.log1p(9 * x) / Math.log(10); break;
       case 'exp': x = (Math.pow(10, x) - 1) / 9; break;
@@ -91,5 +87,13 @@ export class Detector {
       default: break;
     }
     return Math.max(1, Math.round(1 + 126 * x));
+  }
+
+  // Counts that give `velocity` on the linear curve (for simulated strikes).
+  counts(zs, velocity) {
+    const thr = zs.threshold * 4;
+    const span = (4095 * (110 - zs.sensitivity)) / 100;
+    const v = Math.max(1, Math.min(127, velocity));
+    return Math.max(1, thr + (span * (v - 1)) / 126);
   }
 }

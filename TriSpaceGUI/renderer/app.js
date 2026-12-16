@@ -3,6 +3,7 @@
 import { Pad, ZONES } from './pad.js';
 import { SerialLink } from './serial.js';
 import { Detector } from './detector.js';
+import { locate, synth, inside } from './locate.js';
 import { loadSettings, saveSettings, buildSidebar, CHANNELS } from './settings.js';
 
 const $ = (id) => document.getElementById(id);
@@ -40,7 +41,7 @@ function selectZone(id) {
   pad.select(id);
   ui.refreshZone();
 }
-selectZone(settings.ui.selectedZone);
+// No pad outline at startup: it appears once a zone tab is clicked in the sidebar.
 
 /* ---------- log ---------- */
 
@@ -81,33 +82,73 @@ window.addEventListener('keydown', (ev) => {
   if (ev.ctrlKey && ev.key.toLowerCase() === 't') { ev.preventDefault(); toggleToolbar(); return; }
   if (ev.ctrlKey && ev.key.toLowerCase() === 'b') { ev.preventDefault(); toggleSidebar(); return; }
   const z = ZONES.find((q) => q.key === ev.key);
-  if (z && !ev.repeat) triggerHit(z.id, 60 + Math.random() * 67, null, 'key');
+  if (z && !ev.repeat) simulateStrike(CENTERS[z.id], 60 + Math.random() * 67, 'key');
 });
 
 /* ---------- hits ---------- */
 
-function triggerHit(zoneId, velocity, point, source) {
-  pad.hit(zoneId, velocity, point);
+// One strike gives one reading per sensor. The strike position and strength are worked
+// out from the three readings (locate.js). Velocity uses that strength; the strongest
+// sensor supplies the note and the velocity settings.
+const CENTERS = Object.fromEntries(ZONES.map((z) => [z.id, pad.zones[z.id].center]));
+const CLICK_VELOCITY = 100;
+const T_GROUP_MS = 15;  // firmware prints one T line per input that crossed; merge them
+
+function padHit(readings, source) {
+  const r = locate(readings, CENTERS, settings.position, pad.surfacePts);
+  if (!r) return;
+  const zs = settings.zones.find((z) => z.id === r.zone);
+  const velocity = detector.velocity(zs, r.strength);
+  pad.strike(r.point, velocity, readings);
   state.hits++;
-  const zs = settings.zones.find((z) => z.id === zoneId);
+  const pct = ZONES.map((z) => `${z.label[0]} ${Math.round((100 * (readings[z.id] || 0)) / r.total)}%`).join(' ');
   $('sb-hits').textContent = `hits ${state.hits}`;
-  $('sb-last').textContent = `last ${zoneId.toUpperCase()} v${Math.round(velocity)} n${zs ? zs.note : '-'}`;
-  if (source === 'device') log(`hit ${zoneId} v${Math.round(velocity)}`);
+  $('sb-last').textContent = `last v${velocity} n${zs.note} | ${pct}`;
+  if (source === 'device') {
+    log(`hit v${velocity} ${ZONES.map((z) => `${z.id}=${Math.round(readings[z.id] || 0)}`).join(' ')}`);
+  }
 }
 
-pad.addEventListener('zoneclick', (ev) => {
-  const { zone, point, center } = ev.detail;
-  selectZone(zone);
-  const d = Math.hypot(point.x - center.x, point.y - center.y);
-  const v = Math.max(20, Math.min(127, 127 - d * 0.9));
-  triggerHit(zone, v, point, 'click');
-});
+// Test input (click, keys, demo): the readings the position model expects for a strike at `point`.
+function simulateStrike(point, velocity, source) {
+  const unit = synth(point, CENTERS, settings.position, 1);
+  const zone = ZONES.reduce((best, z) => (unit[z.id] > unit[best] ? z.id : best), ZONES[0].id);
+  const strength = detector.counts(settings.zones.find((z) => z.id === zone), velocity);
+  padHit(Object.fromEntries(ZONES.map((z) => [z.id, unit[z.id] * strength])), source);
+}
 
-pad.addEventListener('surfaceclick', (ev) => {
-  const { point } = ev.detail;
-  const { zone, dist } = pad.nearestZone(point);
-  const v = Math.max(10, Math.min(110, 120 - dist * 0.35));
-  triggerHit(zone, v, point, 'click');
+function randomSurfacePoint() {
+  const xs = pad.surfacePts.map((p) => p.x), ys = pad.surfacePts.map((p) => p.y);
+  const x0 = Math.min(...xs), y0 = Math.min(...ys), w = Math.max(...xs) - x0, h = Math.max(...ys) - y0;
+  for (;;) {
+    const p = { x: x0 + Math.random() * w, y: y0 + Math.random() * h };
+    if (inside(pad.surfacePts, p)) return p;
+  }
+}
+
+// Firmware hits mode: the T lines of one strike arrive within a few ms; keep the largest
+// reading per sensor and report one hit.
+let pendingT = null;
+function deviceReadings(readings) {
+  if (!pendingT) {
+    pendingT = { readings: {} };
+    setTimeout(() => {
+      const r = pendingT.readings;
+      pendingT = null;
+      padHit(r, 'device');
+    }, T_GROUP_MS);
+  }
+  for (const [id, v] of Object.entries(readings)) {
+    if (v > (pendingT.readings[id] || 0)) pendingT.readings[id] = v;
+  }
+}
+
+pad.addEventListener('zoneclick', (ev) => simulateStrike(ev.detail.point, CLICK_VELOCITY, 'click'));
+pad.addEventListener('surfaceclick', (ev) => simulateStrike(ev.detail.point, CLICK_VELOCITY, 'click'));
+
+// Click on the stage outside the playing surface: hide the pad outline.
+$('stage').addEventListener('pointerdown', (ev) => {
+  if (!ev.target.closest('.surface-hit, .zone-hit')) pad.select(null);
 });
 
 function setDemo(on) {
@@ -116,10 +157,7 @@ function setDemo(on) {
   clearTimeout(state.demoTimer);
   if (on) {
     const step = () => {
-      const z = ZONES[Math.floor(Math.random() * ZONES.length)].id;
-      const c = pad.zones[z].center;
-      const p = { x: c.x + (Math.random() - 0.5) * 120, y: c.y + (Math.random() - 0.5) * 120 };
-      triggerHit(z, 25 + Math.random() * 102, p, 'demo');
+      simulateStrike(randomSurfacePoint(), 25 + Math.random() * 102, 'demo');
       state.demoTimer = setTimeout(step, 180 + Math.random() * 520);
     };
     step();
@@ -184,9 +222,7 @@ function handleLine(line) {
     const t = (n / settings.device.sampleHz) * 1000;
     if (n < state.lastFrameN) detector.reset(); // device restarted
     state.lastFrameN = n;
-    for (const hit of detector.feed(t, values)) {
-      triggerHit(hit.zone, hit.velocity, pad.estimatePoint(hit.peaks), 'device');
-    }
+    for (const hit of detector.feed(t, values)) padHit(hit.peaks, 'device');
     return;
   }
 
@@ -211,23 +247,22 @@ function handleLine(line) {
   if (line.startsWith('T ')) { // firmware threshold hit: "T g1 peak=812 base=34 t=12.3456 | g0=.. ..."
     log(line);
     const src = line.split(/\s+/)[1];
-    const pm = /peak=(\d+)/.exec(line);
     const zs = settings.zones.find((z) => z.source === src);
     if (zs) {
-      const vel = pm ? detector.velocity(zs, Number(pm[1])) : 127;
-      const peaks = {};
+      const readings = {};
       for (const m of line.matchAll(/(g\d+)=(\d+)/g)) {
         const z = settings.zones.find((zz) => zz.source === m[1]);
-        if (z) peaks[z.id] = Number(m[2]);
+        if (z) readings[z.id] = Number(m[2]);
       }
-      triggerHit(zs.id, vel, Object.keys(peaks).length ? pad.estimatePoint(peaks) : null, 'device');
+      if (src === 'g12') readings[zs.id] = settings.digitalLevel;  // digital probe: no amplitude
+      deviceReadings(readings);
     }
     return;
   }
 
   if (line.startsWith('H ')) { // reserved: firmware hit event "H <zone> <velocity>"
     const [, zone, vel] = line.split(/\s+/);
-    if (pad.zones[zone]) triggerHit(zone, Number(vel), null, 'device');
+    if (pad.zones[zone]) simulateStrike(CENTERS[zone], Number(vel), 'device');
     return;
   }
 
@@ -249,7 +284,6 @@ function updateConnUI() {
   $('tb-connect').textContent = on ? 'Disconnect' : 'Connect';
   ui.connectBtn.textContent = on ? 'Disconnect' : 'Connect';
   $('sb-source').textContent = `source: ${on ? 'device' : state.demo ? 'demo' : 'none'}`;
-  $('stage-hint').textContent = on ? '' : 'Click a zone or press 1 / 2 / 3 to test. Ctrl+T toolbar, Ctrl+B settings.';
 }
 updateConnUI();
 

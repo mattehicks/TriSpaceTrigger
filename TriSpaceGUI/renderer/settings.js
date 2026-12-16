@@ -27,7 +27,6 @@ function zoneDefaults(id, source, note) {
     sensitivity: 60,    // 1..100
     scanTime: 3,        // ms
     maskTime: 60,       // ms
-    crosstalk: 1.5,     // ratio
     curve: 'linear',
   };
 }
@@ -36,6 +35,7 @@ export function defaultSettings() {
   return {
     device: { baud: 921600, fwMode: 'stream', decim: 10, sampleHz: 10000 },
     digitalLevel: 3000,
+    position: { falloff: 0.5 },  // strike position model, see locate.js
     zones: [
       zoneDefaults('top', 'g0', 38),
       zoneDefaults('left', 'g1', 45),
@@ -56,6 +56,7 @@ export function loadSettings() {
       ...d, ...s,
       device: { ...d.device, ...s.device },
       output: { ...d.output, ...s.output },
+      position: { ...d.position, ...s.position },
       ui: { ...d.ui, ...s.ui },
       zones: d.zones.map((z) => ({ ...z, ...(s.zones || []).find((q) => q.id === z.id) })),
     };
@@ -174,7 +175,6 @@ export function buildSidebar(root, s, hooks) {
     slider('Sensitivity', { min: 1, max: 100, ...zs('sensitivity') }),
     slider('Scan time', { min: 1, max: 10, step: 0.5, ...zs('scanTime'), fmt: (v) => `${v} ms` }),
     slider('Mask time', { min: 10, max: 250, step: 5, ...zs('maskTime'), fmt: (v) => `${v} ms` }),
-    slider('Crosstalk', { min: 1, max: 4, step: 0.05, ...zs('crosstalk'), fmt: (v) => `${Number(v).toFixed(2)}x` }),
     select('Curve', { options: CURVES, ...zs('curve') }),
   );
   const copyAll = h('button', {
@@ -184,12 +184,23 @@ export function buildSidebar(root, s, hooks) {
       for (const z of s.zones) {
         if (z === src) continue;
         Object.assign(z, { threshold: src.threshold, sensitivity: src.sensitivity, scanTime: src.scanTime,
-          maskTime: src.maskTime, crosstalk: src.crosstalk, curve: src.curve });
+          maskTime: src.maskTime, curve: src.curve });
       }
       changed();
     },
   }, 'Copy to all zones');
   root.append(section('zones', 'Zones', s, tabs, ...zoneRows, h('div', { class: 'btn-row' }, copyAll)));
+
+  // Position
+  root.append(section('position', 'Position', s,
+    slider('Falloff', {
+      min: 0.15, max: 2, step: 0.05, get: () => s.position.falloff,
+      set: (v) => { s.position.falloff = v; changed(); }, fmt: (v) => Number(v).toFixed(2),
+    }),
+    h('div', { class: 'note' }, 'Each sensor is modelled as reading strength x exp(-distance / falloff), with falloff '
+      + 'in units of the sensor spacing. The strike is placed where the three distances fit the three readings, '
+      + 'anywhere on the surface. Velocity uses the strength worked out at that point.'),
+  ));
 
   ui.refreshZone = () => {
     for (const t of tabs.children) t.classList.toggle('active', t.dataset.zone === s.ui.selectedZone);

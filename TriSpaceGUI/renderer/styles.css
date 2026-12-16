@@ -210,3 +210,5 @@ input[type="range"]:disabled { opacity: 0.4; }
   opacity: 0; pointer-events: none; paint-order: stroke; stroke: rgba(80, 30, 0, 0.55); stroke-width: 6px; }
 .ripple { fill: none; pointer-events: none; }
 .strike-dot { fill: #fff6e6; pointer-events: none; }
+.strike-link { stroke: #ffd9a0; stroke-linecap: round; pointer-events: none; }
+.strike-vel { fill: #fff6e6; font-size: 20px; font-weight: 600; text-anchor: middle; pointer-events: none; }

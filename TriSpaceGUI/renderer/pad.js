@@ -216,6 +216,7 @@ export class Pad extends EventTarget {
     svg.setAttribute('viewBox', vb.join(' '));
 
     const innerPts = inset(g.pts, RIM);
+    this.surfacePts = innerPts;
     const innerD = roundedPath(innerPts, Math.max(4, CORNER_R - RIM * 0.6));
     const outerD = roundedPath(g.pts, CORNER_R);
 
@@ -306,47 +307,54 @@ export class Pad extends EventTarget {
     return { zone: best, dist: bd };
   }
 
-  // Weighted centroid of zone centres; weights = per-zone peaks (any units).
-  estimatePoint(weights) {
-    let sx = 0, sy = 0, sw = 0;
-    for (const z of Object.values(this.zones)) {
-      const w = Math.max(0, weights[z.id] || 0);
-      sx += z.center.x * w; sy += z.center.y * w; sw += w;
-    }
-    return sw > 0 ? { x: sx / sw, y: sy / sw } : null;
-  }
-
   select(zoneId) {
     this.selected = zoneId;
     for (const z of Object.values(this.zones)) z.ring.classList.toggle('on', z.id === zoneId);
   }
 
-  // velocity: 0..127. point: optional estimated strike position.
-  hit(zoneId, velocity, point) {
-    const z = this.zones[zoneId];
-    if (!z) return;
+  // One strike. point: inferred strike position. velocity: 0..127.
+  // readings: { zoneId: counts }. Every sensor lights in proportion to its own reading
+  // and shows it; the strike mark links the point to the sensors (line weight = share).
+  strike(point, velocity, readings) {
     const v = Math.max(0, Math.min(127, velocity)) / 127;
-    z.level = Math.max(z.level, 0.35 + 0.65 * v);
-    z.spillLevel = Math.max(z.spillLevel, 0.25 + 0.75 * v);
-    z.color = hitColor(v);
-    const [s0, s1, d1, d2] = z.stops;
-    s0.setAttribute('stop-color', z.color); s1.setAttribute('stop-color', z.color);
-    d1.setAttribute('stop-color', z.color); d2.setAttribute('stop-color', hitColor(v * 0.4));
-    z.spill.setAttribute('r', (PIEZO_R * (2.8 + 2.4 * v)).toFixed(1));
-    z.vel.textContent = String(Math.round(velocity));
-    z.velTimer = 1;
+    const zones = Object.values(this.zones);
+    const val = (z) => Math.max(0, readings[z.id] || 0);
+    const max = Math.max(...zones.map(val));
+    const total = zones.reduce((sum, z) => sum + val(z), 0);
+    if (!(max > 0)) return;
 
-    const origin = point || z.center;
-    const ring = el('circle', { class: 'ripple', cx: origin.x, cy: origin.y, r: 10 }, this.rippleLayer);
-    ring.style.stroke = z.color;
+    const mark = el('g', {}, this.dotLayer);
+    for (const z of zones) {
+      const r = val(z);
+      if (r <= 0) continue;
+      const rel = r / max;
+      z.level = Math.max(z.level, (0.35 + 0.65 * v) * rel);
+      z.spillLevel = Math.max(z.spillLevel, (0.25 + 0.75 * v) * rel);
+      z.color = hitColor(v * rel);
+      const [s0, s1, d1, d2] = z.stops;
+      s0.setAttribute('stop-color', z.color); s1.setAttribute('stop-color', z.color);
+      d1.setAttribute('stop-color', z.color); d2.setAttribute('stop-color', hitColor(v * rel * 0.4));
+      z.spill.setAttribute('r', (PIEZO_R * (2.8 + 2.4 * v * rel)).toFixed(1));
+      z.vel.textContent = String(Math.round(r));
+      z.velTimer = 1;
+      const share = r / total;
+      el('line', {
+        class: 'strike-link', x1: z.center.x, y1: z.center.y, x2: point.x, y2: point.y,
+        'stroke-width': (1 + 5 * share).toFixed(2), 'stroke-opacity': (0.2 + 0.8 * share).toFixed(2),
+      }, mark);
+    }
+
+    const color = hitColor(v);
+    const ring = el('circle', { class: 'ripple', cx: point.x, cy: point.y, r: 10 }, this.rippleLayer);
+    ring.style.stroke = color;
     this.ripples.push({ el: ring, t: 0, max: 120 + 220 * v, w: 2 + 7 * v });
     if (this.ripples.length > 24) this.ripples.shift().el.remove();
 
-    if (point) {
-      const dot = el('circle', { class: 'strike-dot', cx: point.x, cy: point.y, r: 7 }, this.dotLayer);
-      this.dots.push({ el: dot, t: 0 });
-      if (this.dots.length > 16) this.dots.shift().el.remove();
-    }
+    el('circle', { class: 'strike-dot', cx: point.x, cy: point.y, r: 7 }, mark);
+    const label = el('text', { class: 'strike-vel', x: point.x, y: point.y - 16 }, mark);
+    label.textContent = String(Math.round(velocity));
+    this.dots.push({ el: mark, t: 0 });
+    if (this.dots.length > 16) this.dots.shift().el.remove();
   }
 
   clear() {

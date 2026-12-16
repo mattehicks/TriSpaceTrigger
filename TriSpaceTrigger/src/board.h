@@ -14,6 +14,10 @@ constexpr int kNumAdc = sizeof(kAdcChannels) / sizeof(kAdcChannels[0]);
 // Per-channel sample rate. Total ADC rate = kSampleHzPerCh * kNumAdc (C3 max 83333 Hz).
 constexpr uint32_t kSampleHzPerCh = 10000;
 
+// ADC attenuation, set once at boot. ADC_ATTEN_DB_0 = ~0-0.75 V full scale (most
+// sensitive), _2_5 = ~1.05 V, _6 = ~1.3 V, _12 = ~2.5 V.
+constexpr int kAdcAtten = 0;  // adc_atten_t value: 0=0dB 1=2.5dB 2=6dB 3=12dB
+
 // One sensor wire appears to land on GPIO12 (no ADC on that pin; also drives LED D4).
 // Read as digital so a strike on that zone is still visible in M1.
 constexpr int kDigitalProbePin = 12;

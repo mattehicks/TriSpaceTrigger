@@ -54,7 +54,7 @@ void printInfo() {
   Serial.printf("# mode=%s decim=%u period=%ums rate=%lu Hz/ch adc=", modeName(s_settings.mode),
                 s_settings.decim, s_settings.stats_ms, (unsigned long)board::kSampleHzPerCh);
   for (int i = 0; i < acq::N; i++) Serial.printf("%sGPIO%u", i ? "," : "", board::kAdcChannels[i]);
-  Serial.printf(" digital=GPIO%d atten=%udB\n", board::kDigitalProbePin, s_settings.atten_db);
+  Serial.printf(" digital=GPIO%d\n", board::kDigitalProbePin);
   printHitInfo();
 }
 
@@ -107,12 +107,6 @@ void execute(char *line) {
     }
     apply();
     printHitInfo();
-  } else if (!strcmp(cmd, "atten") && arg) {
-    long v = atol(arg);
-    if (v != 0 && v != 2 && v != 6 && v != 12) { Serial.println("# ERR atten 0|2|6|12"); return; }
-    s_settings.atten_db = (uint8_t)v;
-    apply();
-    printInfo();
   } else if (!strcmp(cmd, "scan") && arg) {
     long v = atol(arg);
     if (v < 1 || v > 50) { Serial.println("# ERR scan 1..50"); return; }
@@ -146,7 +140,6 @@ void apply() {
   hc.scan_frames = (uint16_t)(s_settings.scan_ms * kFramesPerMs);
   hc.mask_frames = (uint16_t)(s_settings.mask_ms * kFramesPerMs);
   acq::setHitConfig(hc);
-  acq::setAtten(s_settings.atten_db);
   acq::setHitsEnabled(s_settings.mode == Mode::Hits);
 }
 
@@ -158,8 +151,7 @@ void printHelp() {
   Serial.println("#                           hits: one T line per detected hit (default)");
   Serial.println("#   decim N                 stream block size in scan frames (1..1000)");
   Serial.println("#   period MS               stats report period (50..5000)");
-  Serial.println("#   atten 0|2|6|12          ADC range ~0.75/1.05/1.3/2.5 V (default 0)");
-  Serial.println("#   thr N | thr gX N      hit threshold, counts above baseline (0 = off)");
+  Serial.println("#   thr N | thr gX N        hit threshold, counts above baseline (0 = off)");
   Serial.println("#   thr g12 on|off          digital probe rising-edge hits");
   Serial.println("#   scan MS                 peak window after threshold crossing (1..50)");
   Serial.println("#   mask MS                 retrigger lockout per input (0..2000)");

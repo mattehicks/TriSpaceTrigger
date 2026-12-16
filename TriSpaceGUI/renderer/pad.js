@@ -1,5 +1,6 @@
-// Pad rendering: truncated equilateral triangle (red rim, black rubber surface)
-// with three piezo sensors. Geometry measured from the open-top prototype photo
+// Pad rendering: truncated equilateral triangle (red molded rim, black rubber surface)
+// with three piezo sensors. Static art (lighting, bevels, texture, shadows) is built once
+// as an SVG image so the SVG filters are rasterised once; hit effects animate on top. Geometry measured from the open-top prototype photo
 // (20261207_183718.jpg): corner cut, sensor centres and disc size are expressed
 // relative to the full (untruncated) triangle so they scale with SIDE.
 
@@ -9,9 +10,10 @@ const VIEW_W = 1000;
 const VIEW_H = 900;
 const SIDE = 960;       // full (untruncated) triangle side, viewBox units
 const CUT = 0.245;      // corner cut as a fraction of SIDE (measured 0.240-0.248)
-const RIM = 24;         // rim width
+const RIM = 30;         // rim width
 const CORNER_R = 30;    // corner rounding radius
 const PIEZO_R = 0.0576 * SIDE;  // sensor disc radius (measured)
+const ZONE_R = PIEZO_R * 1.25;   // zone overlay radius
 
 // Sensor centres as barycentric weights on the full triangle vertices
 // A = top, B = bottom right, C = bottom left.
@@ -94,10 +96,97 @@ function roundedPath(pts, r) {
 }
 
 function hitColor(v) {
-  // v: 0..1  dim amber -> bright warm white
-  const h = 32 + 18 * v;
-  const l = 48 + 40 * v;
+  // v: 0..1  deep amber -> hot white-gold
+  const h = 18 + 22 * v;
+  const l = 50 + 16 * v;
   return `hsl(${h.toFixed(0)}, 100%, ${l.toFixed(0)}%)`;
+}
+
+const f = (n) => n.toFixed(2);
+
+// Static art: drop shadow, lit red rim with bevel and specular, recessed rubber surface
+// with grain (featureless playing surface), rim bumpers. Zone markings are overlays, drawn live.
+function staticArt(g, vb, innerD, outerD, sensors) {
+  const [vx, vy, vw, vh] = vb;
+  // Three rubber bumpers on the rim, centred on the long sides (as on the prototype).
+  const P = g.pts;
+  const bumpers = [[0, 1], [2, 3], [4, 5]].map(([i, j]) => {
+    const a = P[i], b = P[j];
+    const m = lerp(a, b, 0.5);
+    const ang = (Math.atan2(b.y - a.y, b.x - a.x) * 180) / Math.PI;
+    const w = 120, h = RIM - 6;
+    return `<g transform="translate(${f(m.x)} ${f(m.y)}) rotate(${f(ang)})">
+      <rect x="${-w / 2}" y="${f(-h / 2 + 2)}" width="${w}" height="${f(h)}" rx="${f(h / 2)}" fill="#000" opacity="0.5" filter="url(#soft3)"/>
+      <rect x="${-w / 2}" y="${f(-h / 2)}" width="${w}" height="${f(h)}" rx="${f(h / 2)}" fill="url(#bumper)" filter="url(#puckBevel)"/>
+    </g>`;
+  }).join('');
+
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${vx} ${vy} ${vw} ${vh}" width="${vw * 2}" height="${vh * 2}">
+  <defs>
+    <linearGradient id="rimBase" x1="0" y1="0" x2="0.25" y2="1">
+      <stop offset="0" stop-color="#e5454b"/><stop offset="0.45" stop-color="#c3232c"/><stop offset="1" stop-color="#78101a"/>
+    </linearGradient>
+    <radialGradient id="rubber" cx="0.42" cy="0.32" r="0.85">
+      <stop offset="0" stop-color="#2b2e33"/><stop offset="0.55" stop-color="#1b1d21"/><stop offset="1" stop-color="#101114"/>
+    </radialGradient>
+    <radialGradient id="puck" cx="0.38" cy="0.3" r="0.85">
+      <stop offset="0" stop-color="#34373d"/><stop offset="0.6" stop-color="#1d1f23"/><stop offset="1" stop-color="#121316"/>
+    </radialGradient>
+    <linearGradient id="bumper" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#3a3d42"/><stop offset="1" stop-color="#121315"/>
+    </linearGradient>
+    <radialGradient id="sheen" cx="0.3" cy="0.18" r="0.55">
+      <stop offset="0" stop-color="#fff" stop-opacity="0.10"/><stop offset="1" stop-color="#fff" stop-opacity="0"/>
+    </radialGradient>
+    <filter color-interpolation-filters="sRGB" id="soft3" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="3"/></filter>
+    <filter color-interpolation-filters="sRGB" id="soft6" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="6"/></filter>
+    <filter color-interpolation-filters="sRGB" id="ground" x="-30%" y="-30%" width="160%" height="170%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="22"/><feOffset dy="34" result="b"/>
+      <feFlood flood-color="#000" flood-opacity="0.75"/><feComposite in2="b" operator="in"/>
+    </filter>
+    <filter color-interpolation-filters="sRGB" id="rimBevel" x="-5%" y="-5%" width="110%" height="110%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="7" result="bl"/>
+      <feDiffuseLighting in="bl" surfaceScale="7" diffuseConstant="1.05" lighting-color="#fff" result="diff">
+        <feDistantLight azimuth="235" elevation="48"/>
+      </feDiffuseLighting>
+      <feComposite in="SourceGraphic" in2="diff" operator="arithmetic" k1="1.1" result="lit"/>
+      <feSpecularLighting in="bl" surfaceScale="7" specularConstant="0.85" specularExponent="26" lighting-color="#ffe9e4" result="spec">
+        <feDistantLight azimuth="235" elevation="48"/>
+      </feSpecularLighting>
+      <feComposite in="spec" in2="SourceAlpha" operator="in" result="specIn"/>
+      <feComposite in="lit" in2="specIn" operator="arithmetic" k2="1" k3="0.9"/>
+    </filter>
+    <filter color-interpolation-filters="sRGB" id="puckBevel" x="-10%" y="-10%" width="120%" height="120%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="4" result="bl"/>
+      <feSpecularLighting in="bl" surfaceScale="4" specularConstant="0.55" specularExponent="18" lighting-color="#cfd6e0" result="spec">
+        <feDistantLight azimuth="235" elevation="50"/>
+      </feSpecularLighting>
+      <feComposite in="spec" in2="SourceAlpha" operator="in" result="specIn"/>
+      <feComposite in="SourceGraphic" in2="specIn" operator="arithmetic" k2="1" k3="0.6"/>
+    </filter>
+    <filter color-interpolation-filters="sRGB" id="grain" x="0" y="0" width="100%" height="100%">
+      <feTurbulence type="fractalNoise" baseFrequency="0.85" numOctaves="2" seed="7" result="n"/>
+      <feColorMatrix in="n" type="matrix" values="0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  0 0 0 0.09 0" result="nw"/>
+      <feComposite in="nw" in2="SourceAlpha" operator="in" result="nIn"/>
+      <feMerge><feMergeNode in="SourceGraphic"/><feMergeNode in="nIn"/></feMerge>
+    </filter>
+    <filter color-interpolation-filters="sRGB" id="recess" x="-5%" y="-5%" width="110%" height="110%">
+      <feFlood flood-color="#000" result="k"/>
+      <feComposite in="k" in2="SourceAlpha" operator="out" result="inv"/>
+      <feGaussianBlur in="inv" stdDeviation="9"/><feOffset dx="5" dy="9" result="sh"/>
+      <feComposite in="sh" in2="SourceAlpha" operator="in" result="shIn"/>
+      <feComponentTransfer in="shIn" result="shA"><feFuncA type="linear" slope="0.95"/></feComponentTransfer>
+      <feMerge><feMergeNode in="SourceGraphic"/><feMergeNode in="shA"/></feMerge>
+    </filter>
+  </defs>
+  <path d="${outerD}" fill="#000" filter="url(#ground)"/>
+  <path d="${outerD}" fill="url(#rimBase)" filter="url(#rimBevel)"/>
+  ${bumpers}
+  <g filter="url(#recess)">
+    <path d="${innerD}" fill="url(#rubber)" filter="url(#grain)"/>
+  </g>
+  <path d="${innerD}" fill="url(#sheen)"/>
+</svg>`;
 }
 
 export class Pad extends EventTarget {
@@ -107,7 +196,6 @@ export class Pad extends EventTarget {
     this.zones = {};
     this.ripples = [];
     this.dots = [];
-    this.surface = { level: 0 };
     this.selected = null;
     this._build();
     this._frame = this._frame.bind(this);
@@ -120,64 +208,80 @@ export class Pad extends EventTarget {
     const g = geometry();
     this.geom = g;
 
-    // Fit the viewBox to the pad outline so it fills the stage.
+    // Fit the viewBox to the pad outline plus room for the ground shadow.
     const m = 16;
     const xs = g.pts.map((p) => p.x), ys = g.pts.map((p) => p.y);
     const minX = Math.min(...xs) - m, minY = Math.min(...ys) - m;
-    svg.setAttribute('viewBox', `${minX} ${minY} ${Math.max(...xs) - minX + m} ${Math.max(...ys) - minY + m}`);
-
-    const defs = el('defs', {}, svg);
-    const grad = el('radialGradient', { id: 'rubber', cx: '50%', cy: '55%', r: '60%' }, defs);
-    el('stop', { offset: '0%', 'stop-color': '#1c1e21' }, grad);
-    el('stop', { offset: '100%', 'stop-color': '#111214' }, grad);
-    const glow = el('filter', { id: 'glow', x: '-50%', y: '-50%', width: '200%', height: '200%' }, defs);
-    el('feGaussianBlur', { stdDeviation: '14', result: 'b' }, glow);
-    const merge = el('feMerge', {}, glow);
-    el('feMergeNode', { in: 'b' }, merge);
-    el('feMergeNode', { in: 'SourceGraphic' }, merge);
+    const vb = [minX, minY, Math.max(...xs) - minX + m, Math.max(...ys) - minY + m + 50];
+    svg.setAttribute('viewBox', vb.join(' '));
 
     const innerPts = inset(g.pts, RIM);
     const innerD = roundedPath(innerPts, Math.max(4, CORNER_R - RIM * 0.6));
+    const outerD = roundedPath(g.pts, CORNER_R);
+
+    const sensors = ZONES.map((z) => {
+      const w = SENSOR_BARY[z.id];
+      const c = { x: g.A.x * w.A + g.B.x * w.B + g.C.x * w.C, y: g.A.y * w.A + g.B.y * w.B + g.C.y * w.C };
+      const label = add(c, mul(norm(sub(g.G, c)), ZONE_R + (z.id === 'top' ? 30 : 44)));
+      return { id: z.id, c, label, text: z.label };
+    });
+
+    const svgText = staticArt(g, vb, innerD, outerD, sensors);
+    el('image', {
+      href: `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svgText)}`,
+      x: vb[0], y: vb[1], width: vb[2], height: vb[3], preserveAspectRatio: 'none', 'pointer-events': 'none',
+    }, svg);
+
+    const defs = el('defs', {}, svg);
+    const glow = el('filter', { id: 'glow', x: '-60%', y: '-60%', width: '220%', height: '220%' }, defs);
+    el('feGaussianBlur', { stdDeviation: '22', result: 'b' }, glow);
+    const merge = el('feMerge', {}, glow);
+    el('feMergeNode', { in: 'b' }, merge);
+    el('feMergeNode', { in: 'SourceGraphic' }, merge);
     el('clipPath', { id: 'surfaceClip' }, defs).appendChild(el('path', { d: innerD }));
 
-    el('path', { class: 'pad-rim', d: roundedPath(g.pts, CORNER_R) }, svg);
-    this.surfaceEl = el('path', { class: 'pad-surface', d: innerD }, svg);
+    // Surface click target (transparent, on top of the art).
+    this.surfaceEl = el('path', { class: 'surface-hit', d: innerD }, svg);
 
-    const content = el('g', { 'clip-path': 'url(#surfaceClip)' }, svg);
-    this.surfaceFlash = el('path', { class: 'surface-flash', d: innerD }, content);
-    this.rippleLayer = el('g', {}, content);
+    const fx = el('g', { 'clip-path': 'url(#surfaceClip)', class: 'fx' }, svg);
+    this.spillLayer = el('g', {}, fx);
+    this.rippleLayer = el('g', {}, fx);
+    const markLayer = el('g', {}, svg);
+    const discLayer = el('g', {}, svg);
+    this.dotLayer = el('g', {}, fx);
+    const topLayer = el('g', {}, svg);
 
-    for (const z of ZONES) {
-      const w = SENSOR_BARY[z.id];
-      const c = {
-        x: g.A.x * w.A + g.B.x * w.B + g.C.x * w.C,
-        y: g.A.y * w.A + g.B.y * w.B + g.C.y * w.C,
-      };
+    for (const s of sensors) {
+      const z = ZONES.find((q) => q.id === s.id);
+      const c = s.c;
 
-      const grp = el('g', { class: 'zone', 'data-zone': z.id }, content);
-      el('circle', { class: 'zone-hit', cx: c.x, cy: c.y, r: PIEZO_R * 2 }, grp);
-      el('circle', { class: 'piezo', cx: c.x, cy: c.y, r: PIEZO_R }, grp);
-      for (let k = 0; k < 4; k++) {
-        const a = (k * Math.PI) / 4 + Math.PI / 8;
-        const dx = Math.cos(a) * PIEZO_R * 0.5, dy = Math.sin(a) * PIEZO_R * 0.5;
-        el('line', { class: 'piezo-cut', x1: c.x - dx, y1: c.y - dy, x2: c.x + dx, y2: c.y + dy }, grp);
-      }
-      const glowRect = el('circle', { class: 'zone-glow', cx: c.x, cy: c.y, r: PIEZO_R * 1.08, filter: 'url(#glow)' }, grp);
-      const lp = add(c, mul(norm(sub(g.G, c)), PIEZO_R + 34));
-      const label = el('text', { class: 'zone-label', x: lp.x, y: lp.y + 8 }, grp);
-      label.textContent = z.label;
-      const vel = el('text', { class: 'zone-vel', x: c.x, y: c.y }, grp);
+      const spillGrad = el('radialGradient', { id: `spill-${z.id}` }, defs);
+      const sp0 = el('stop', { offset: '0', 'stop-color': hitColor(0.5), 'stop-opacity': '0.55' }, spillGrad);
+      el('stop', { offset: '1', 'stop-color': hitColor(0.5), 'stop-opacity': '0' }, spillGrad);
+      const spill = el('circle', { class: 'spill', cx: c.x, cy: c.y, r: PIEZO_R * 4.2, fill: `url(#spill-${z.id})` }, this.spillLayer);
 
-      grp.addEventListener('pointerdown', (ev) => {
+      const discGrad = el('radialGradient', { id: `disc-${z.id}`, cx: '0.42', cy: '0.38', r: '0.65' }, defs);
+      el('stop', { offset: '0', 'stop-color': '#ffe2a8' }, discGrad);
+      const dg1 = el('stop', { offset: '0.45', 'stop-color': hitColor(0.6) }, discGrad);
+      const dg2 = el('stop', { offset: '1', 'stop-color': hitColor(0.2), 'stop-opacity': '0.85' }, discGrad);
+      const glowDisc = el('circle', { class: 'zone-glow', cx: c.x, cy: c.y, r: ZONE_R * 0.8, fill: `url(#disc-${z.id})`, filter: 'url(#glow)' }, discLayer);
+
+      el('circle', { class: 'zone-mark', cx: c.x, cy: c.y, r: ZONE_R }, markLayer);
+      el('circle', { class: 'zone-dot', cx: c.x, cy: c.y, r: 3 }, markLayer);
+      const lbl = el('text', { class: 'zone-label', x: s.label.x, y: s.label.y + 8 }, markLayer);
+      lbl.textContent = z.label;
+      const ring = el('circle', { class: 'select-ring', cx: c.x, cy: c.y, r: ZONE_R + 8 }, topLayer);
+      const vel = el('text', { class: 'zone-vel', x: c.x, y: c.y }, topLayer);
+      const hitArea = el('circle', { class: 'zone-hit', cx: c.x, cy: c.y, r: ZONE_R * 1.6 }, topLayer);
+      hitArea.addEventListener('pointerdown', (ev) => {
         ev.stopPropagation();
         const p = this.toView(ev);
         this.dispatchEvent(new CustomEvent('zoneclick', { detail: { zone: z.id, point: p, center: c } }));
       });
 
-      this.zones[z.id] = { ...z, center: c, grp, glowRect, vel, level: 0, color: hitColor(0), velTimer: 0 };
+      this.zones[z.id] = { ...z, center: c, ring, glowDisc, spill, stops: [sp0, spillGrad.lastChild, dg1, dg2],
+        vel, level: 0, spillLevel: 0, color: hitColor(0), velTimer: 0 };
     }
-
-    this.dotLayer = el('g', {}, content);
 
     this.surfaceEl.addEventListener('pointerdown', (ev) => {
       const p = this.toView(ev);
@@ -214,7 +318,7 @@ export class Pad extends EventTarget {
 
   select(zoneId) {
     this.selected = zoneId;
-    for (const z of Object.values(this.zones)) z.grp.classList.toggle('selected', z.id === zoneId);
+    for (const z of Object.values(this.zones)) z.ring.classList.toggle('on', z.id === zoneId);
   }
 
   // velocity: 0..127. point: optional estimated strike position.
@@ -223,20 +327,23 @@ export class Pad extends EventTarget {
     if (!z) return;
     const v = Math.max(0, Math.min(127, velocity)) / 127;
     z.level = Math.max(z.level, 0.35 + 0.65 * v);
+    z.spillLevel = Math.max(z.spillLevel, 0.25 + 0.75 * v);
     z.color = hitColor(v);
-    z.glowRect.style.fill = z.color;
+    const [s0, s1, d1, d2] = z.stops;
+    s0.setAttribute('stop-color', z.color); s1.setAttribute('stop-color', z.color);
+    d1.setAttribute('stop-color', z.color); d2.setAttribute('stop-color', hitColor(v * 0.4));
+    z.spill.setAttribute('r', (PIEZO_R * (2.8 + 2.4 * v)).toFixed(1));
     z.vel.textContent = String(Math.round(velocity));
     z.velTimer = 1;
-    this.surface.level = Math.max(this.surface.level, 0.06 + 0.12 * v);
 
     const origin = point || z.center;
     const ring = el('circle', { class: 'ripple', cx: origin.x, cy: origin.y, r: 10 }, this.rippleLayer);
     ring.style.stroke = z.color;
-    this.ripples.push({ el: ring, t: 0, max: 110 + 200 * v, w: 3 + 8 * v });
+    this.ripples.push({ el: ring, t: 0, max: 120 + 220 * v, w: 2 + 7 * v });
     if (this.ripples.length > 24) this.ripples.shift().el.remove();
 
     if (point) {
-      const dot = el('circle', { class: 'strike-dot', cx: point.x, cy: point.y, r: 9 }, this.dotLayer);
+      const dot = el('circle', { class: 'strike-dot', cx: point.x, cy: point.y, r: 7 }, this.dotLayer);
       this.dots.push({ el: dot, t: 0 });
       if (this.dots.length > 16) this.dots.shift().el.remove();
     }
@@ -246,8 +353,7 @@ export class Pad extends EventTarget {
     for (const r of this.ripples) r.el.remove();
     for (const d of this.dots) d.el.remove();
     this.ripples = []; this.dots = [];
-    for (const z of Object.values(this.zones)) { z.level = 0; z.velTimer = 0; }
-    this.surface.level = 0;
+    for (const z of Object.values(this.zones)) { z.level = 0; z.spillLevel = 0; z.velTimer = 0; }
   }
 
   _frame(ts) {
@@ -257,21 +363,21 @@ export class Pad extends EventTarget {
     for (const z of Object.values(this.zones)) {
       z.level *= Math.exp(-dt / 0.16);
       if (z.level < 0.003) z.level = 0;
-      z.glowRect.style.opacity = z.level.toFixed(3);
+      z.spillLevel *= Math.exp(-dt / 0.28);
+      if (z.spillLevel < 0.003) z.spillLevel = 0;
+      z.glowDisc.style.opacity = z.level.toFixed(3);
+      z.spill.style.opacity = z.spillLevel.toFixed(3);
       z.velTimer = Math.max(0, z.velTimer - dt / 0.7);
       z.vel.style.opacity = Math.min(1, z.velTimer * 1.6).toFixed(3);
     }
 
-    this.surface.level *= Math.exp(-dt / 0.12);
-    this.surfaceFlash.style.opacity = this.surface.level.toFixed(3);
-
     this.ripples = this.ripples.filter((r) => {
-      r.t += dt / 0.55;
+      r.t += dt / 0.6;
       if (r.t >= 1) { r.el.remove(); return false; }
       const e = 1 - Math.pow(1 - r.t, 3);
       r.el.setAttribute('r', (10 + e * r.max).toFixed(1));
-      r.el.style.opacity = (1 - r.t).toFixed(3);
-      r.el.style.strokeWidth = (r.w * (1 - r.t) + 1).toFixed(2);
+      r.el.style.opacity = (0.9 * (1 - r.t)).toFixed(3);
+      r.el.style.strokeWidth = (r.w * (1 - r.t) + 0.8).toFixed(2);
       return true;
     });
 

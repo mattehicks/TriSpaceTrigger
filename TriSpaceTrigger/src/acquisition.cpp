@@ -28,25 +28,6 @@ volatile uint32_t s_dma_ovf = 0;
 Stats s_stats;           // guarded by s_mux
 uint32_t s_stats_t0 = 0; // guarded by s_mux
 
-volatile int s_atten_req = -1;  // adc_atten_t to apply from acqTask, -1 = none
-adc_atten_t s_atten = ADC_ATTEN_DB_12;
-
-bool configAdc(adc_atten_t atten) {
-  adc_digi_pattern_config_t pattern[N] = {};
-  for (int i = 0; i < N; i++) {
-    pattern[i].atten = atten;
-    pattern[i].channel = board::kAdcChannels[i];
-    pattern[i].unit = ADC_UNIT_1;
-    pattern[i].bit_width = SOC_ADC_DIGI_MAX_BITWIDTH;
-  }
-  adc_continuous_config_t cfg = {};
-  cfg.pattern_num = N;
-  cfg.adc_pattern = pattern;
-  cfg.sample_freq_hz = board::kSampleHzPerCh * N;
-  cfg.conv_mode = ADC_CONV_SINGLE_UNIT_1;  // output format is fixed (TYPE2) on the C3
-  return adc_continuous_config(s_adc, &cfg) == ESP_OK;
-}
-
 QueueHandle_t s_hitq = nullptr;
 HitConfig s_hitcfg;      // guarded by s_mux
 volatile bool s_hits_on = false;
@@ -231,18 +212,6 @@ void acqTask(void *) {
       s_stats.q_drop += blk.q_drop;
       portEXIT_CRITICAL(&s_mux);
     }
-
-    // Attenuation change: the driver must be stopped to reconfigure.
-    const int req = s_atten_req;
-    if (req >= 0) {
-      s_atten_req = -1;
-      adc_continuous_stop(s_adc);
-      s_atten = (adc_atten_t)req;
-      configAdc(s_atten);
-      hitReset();  // baselines are in counts, which just changed scale
-      seen = 0;
-      adc_continuous_start(s_adc);
-    }
   }
 }
 
@@ -274,7 +243,19 @@ bool begin() {
   hcfg.conv_frame_size = kBlockBytes;
   if (adc_continuous_new_handle(&hcfg, &s_adc) != ESP_OK) return false;
 
-  if (!configAdc(s_atten)) return false;
+  adc_digi_pattern_config_t pattern[N] = {};
+  for (int i = 0; i < N; i++) {
+    pattern[i].atten = (adc_atten_t)board::kAdcAtten;
+    pattern[i].channel = board::kAdcChannels[i];
+    pattern[i].unit = ADC_UNIT_1;
+    pattern[i].bit_width = SOC_ADC_DIGI_MAX_BITWIDTH;
+  }
+  adc_continuous_config_t cfg = {};
+  cfg.pattern_num = N;
+  cfg.adc_pattern = pattern;
+  cfg.sample_freq_hz = board::kSampleHzPerCh * N;
+  cfg.conv_mode = ADC_CONV_SINGLE_UNIT_1;  // output format is fixed (TYPE2) on the C3
+  if (adc_continuous_config(s_adc, &cfg) != ESP_OK) return false;
 
   if (xTaskCreate(acqTask, "acq", 4096, nullptr, configMAX_PRIORITIES - 2, &s_task) != pdPASS)
     return false;
@@ -309,17 +290,6 @@ void setDecimation(uint16_t n) {
 
 bool popFrame(Frame &f, TickType_t wait) {
   return s_queue && xQueueReceive(s_queue, &f, wait) == pdTRUE;
-}
-
-void setAtten(uint8_t db) {
-  adc_atten_t a;
-  switch (db) {
-    case 0: a = ADC_ATTEN_DB_0; break;
-    case 2: a = ADC_ATTEN_DB_2_5; break;
-    case 6: a = ADC_ATTEN_DB_6; break;
-    default: a = ADC_ATTEN_DB_12; break;
-  }
-  if (a != s_atten) s_atten_req = (int)a;
 }
 
 void setHitConfig(const HitConfig &c) {
